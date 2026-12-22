@@ -39,6 +39,7 @@ import {
   getShellCloudCodeStatus,
   readHybridAutoBootstrap,
   removeShellCloudCodeUrl,
+  resolveDaemonNodePath,
   SHELL_MARKER_END,
   SHELL_MARKER_START,
   triggerNativeModelRefresh,
@@ -737,6 +738,26 @@ describe('health.mjs circuit breaker, EWMA latency, fallback, and lean v2.0 nati
 
     const helperUnit = generateSystemdUnit({ port: 50110, nodePath: '/opt/Antigravity/antigravity', scriptPath: '/opt/hybrid_daemon.mjs', logPath: '/tmp/h.log', home: '/home/dev' })
     assert.ok(helperUnit.includes('Environment=ELECTRON_RUN_AS_NODE=1'))
+
+    // Prefer standalone node >= 20 from PATH over Electron Helper for persistent daemons
+    const resolvedStandalone = resolveDaemonNodePath({
+      nodePath: helperBin,
+      env: { PATH: '/old/bin:/good/bin' },
+      platform: 'darwin',
+      existsSyncImpl: p => p === '/old/bin/node' || p === '/good/bin/node',
+      execFileSyncImpl: bin => (bin === '/old/bin/node' ? 'v18.20.5\n' : 'v22.22.2\n'),
+    })
+    assert.equal(resolvedStandalone, '/good/bin/node')
+
+    // Fall back to Electron Helper when no standalone node >= 20 exists in PATH
+    const resolvedFallback = resolveDaemonNodePath({
+      nodePath: helperBin,
+      env: { PATH: '/old/bin' },
+      platform: 'darwin',
+      existsSyncImpl: p => p === '/old/bin/node',
+      execFileSyncImpl: () => 'v18.20.5\n',
+    })
+    assert.equal(resolvedFallback, helperBin)
 
     // Regression: top-level await over waitForHybridAlive must not drain the event loop and exit with code 13
     const daemonUrl = new URL('../hybrid_daemon.mjs', import.meta.url).href

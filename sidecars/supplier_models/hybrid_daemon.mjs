@@ -80,6 +80,38 @@ function needsElectronRunAsNode(nodePath = process.execPath) {
   return /(?:^|[/\\])(?:antigravity(?:\s+helper.*)?|electron(?:\s+helper.*)?)(?:\.exe)?$/i.test(String(nodePath || '').trim())
 }
 
+export function resolveDaemonNodePath({
+  nodePath = process.execPath,
+  env = process.env,
+  platform = process.platform,
+  existsSyncImpl = existsSync,
+  execFileSyncImpl = execFileSync,
+} = {}) {
+  if (!needsElectronRunAsNode(nodePath)) return nodePath
+  const sep = platform === 'win32' ? ';' : ':'
+  const binName = platform === 'win32' ? 'node.exe' : 'node'
+  const seen = new Set()
+  const dirs = String(env?.PATH || '').split(sep).map(s => s.trim()).filter(Boolean)
+  for (const dir of dirs) {
+    const candidate = join(dir, binName)
+    if (seen.has(candidate)) continue
+    seen.add(candidate)
+    if (!existsSyncImpl(candidate)) continue
+    try {
+      const ver = String(execFileSyncImpl(candidate, ['-v'], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf8',
+        timeout: 2000,
+      }) || '').trim()
+      const major = Number(ver.replace(/^v/i, '').split('.')[0])
+      if (Number.isInteger(major) && major >= 20) {
+        return candidate
+      }
+    } catch {}
+  }
+  return nodePath
+}
+
 export function probeHybridServer(port = DEFAULT_HYBRID_PORT, { host = '127.0.0.1', timeoutMs = 1200 } = {}) {
   return new Promise(resolveProbe => {
     let settled = false
@@ -258,7 +290,7 @@ function launchctlBootstrap(plistPath, execFileSyncImpl = execFileSync) {
 
 export function installLaunchAgent({
   port = DEFAULT_HYBRID_PORT,
-  nodePath = process.execPath,
+  nodePath = resolveDaemonNodePath(),
   scriptPath = fileURLToPath(import.meta.url),
   plistPath = LAUNCH_AGENT_PLIST,
   logPath = DEFAULT_LOG_FILE,
@@ -396,7 +428,7 @@ export function getSystemdStatus({
 
 export function installSystemdService({
   port = DEFAULT_HYBRID_PORT,
-  nodePath = process.execPath,
+  nodePath = resolveDaemonNodePath(),
   scriptPath = fileURLToPath(import.meta.url),
   unitPath = SYSTEMD_SERVICE_PATH,
   logPath = DEFAULT_LOG_FILE,
@@ -487,7 +519,7 @@ function isPidAlive(pid) {
 export function spawnDetachedHybridDaemon({
   port = DEFAULT_HYBRID_PORT,
   host = '127.0.0.1',
-  nodePath = process.execPath,
+  nodePath = resolveDaemonNodePath(),
   scriptPath = fileURLToPath(import.meta.url),
   logPath = DEFAULT_LOG_FILE,
   pidFile = DEFAULT_PID_FILE,
